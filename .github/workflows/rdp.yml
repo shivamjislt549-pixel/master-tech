@@ -5,7 +5,7 @@ on:
 
 jobs:
   rdp:
-    # windows-latest = 16 GB RAM, 4 vCPU (GitHub-hosted Windows runner)
+    # windows-latest on a PUBLIC repo = 16 GB RAM, 4 vCPU (private repo = 8 GB / 2 vCPU)
     runs-on: windows-latest
     timeout-minutes: 360
     permissions:
@@ -14,16 +14,18 @@ jobs:
     steps:
       - name: Enable RDP and create user
         shell: powershell
+        env:
+          RDP_PASSWORD: ${{ secrets.RDP_PASSWORD }}
         run: |
-          net user rdpuser "Rdp@12345!" /add
+          if (-not $env:RDP_PASSWORD) { Write-Host "RDP_PASSWORD secret missing - set it in repo Settings > Secrets and variables > Actions"; exit 1 }
+          net user rdpuser "$env:RDP_PASSWORD" /add
           net localgroup administrators rdpuser /add
           Set-ItemProperty -Path "HKLM:\System\CurrentControlSet\Control\Terminal Server" -Name fDenyTSConnections -Value 0
           Set-ItemProperty -Path "HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp" -Name UserAuthentication -Value 0
           Enable-NetFirewallRule -DisplayGroup "Remote Desktop"
           Set-Service TermService -StartupType Automatic
           Start-Service TermService
-          Write-Host "Username: rdpuser"
-          Write-Host "Password: Rdp@12345!"
+          Write-Host "Username: rdpuser (password from RDP_PASSWORD secret)"
 
       - name: Download Pinggy CLI
         shell: powershell
@@ -63,7 +65,7 @@ jobs:
             if ($clean -match "([a-z0-9\-]+\.(?:a\.)?pinggy(?:-free)?\.link:\d+)") { return $matches[1] }
             return $null
           }
-          Update-Status "Master Tech RDP starting (Pinggy CLI TCP)...`nUsername: rdpuser`nPassword: Rdp@12345!"
+          Update-Status "Master Tech RDP starting (Pinggy CLI TCP)...`nUsername: rdpuser"
           for ($i = 1; $i -le 100; $i++) {
             Write-Host "Pinggy CLI try $i ..."
             $out = ""
@@ -82,13 +84,13 @@ jobs:
               if ($i -eq 1 -or ($i % 10 -eq 0)) {
                 $tail = $out
                 if ($tail.Length -gt 1500) { $tail = $tail.Substring($tail.Length - 1500) }
-                Update-Status "Master Tech RDP trying Pinggy CLI (try $i)...`nOutput: $tail`nUsername: rdpuser`nPassword: Rdp@12345!"
+                Update-Status "Master Tech RDP trying Pinggy CLI (try $i)...`nOutput: $tail`nUsername: rdpuser"
               }
               Start-Sleep -Seconds 10
               continue
             }
             Write-Host "LISTENING:$addr"
-            Update-Status "MASTER TECH RDP READY`n`nAddress: $addr`nUsername: rdpuser`nPassword: Rdp@12345!"
+            Update-Status "MASTER TECH RDP READY`n`nAddress: $addr`nUsername: rdpuser"
             $alive = $true
             while ($alive) {
               Start-Sleep -Seconds 30
@@ -98,7 +100,7 @@ jobs:
                 if ($psAddr -and $psAddr -ne $addr) {
                   Write-Host "Address changed: $addr -> $psAddr"
                   $addr = $psAddr
-                  Update-Status "MASTER TECH RDP READY`n`nAddress: $addr`nUsername: rdpuser`nPassword: Rdp@12345!"
+                  Update-Status "MASTER TECH RDP READY`n`nAddress: $addr`nUsername: rdpuser"
                 }
                 if (-not $psAddr) {
                   Write-Host "Pinggy tunnel not in ps output, restarting..."
