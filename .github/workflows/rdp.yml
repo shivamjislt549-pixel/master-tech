@@ -25,14 +25,17 @@ jobs:
           Write-Host "Username: rdpuser"
           Write-Host "Password: Rdp@12345!"
 
+      - name: Download Pinggy CLI
+        shell: powershell
+        run: |
+          Invoke-WebRequest -Uri "https://github.com/Pinggy-io/cli-js/releases/download/v0.7.1/pinggy-win-x64.exe" -OutFile pinggy.exe -UseBasicParsing
+          & .\pinggy.exe --version
+
       - name: Start Pinggy TCP tunnel (RDP port 3389)
         shell: powershell
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $sshCmd = Get-Command ssh -ErrorAction SilentlyContinue
-          if ($sshCmd) { $sshExe = $sshCmd.Source } else { $sshExe = "$env:SystemRoot\System32\OpenSSH\ssh.exe" }
-          Write-Host "SSH: $sshExe"
           $repoFull = $env:GITHUB_REPOSITORY
           function Update-Status {
             param([string]$Text)
@@ -48,75 +51,62 @@ jobs:
               Write-Host "Status file updated."
             } catch { Write-Host "Status update failed: $($_.Exception.Message)" }
           }
-          $env:TERM = "xterm-256color"
-          Update-Status "Master Tech RDP starting (Pinggy TCP)...`nUsername: rdpuser`nPassword: Rdp@12345!"
+          function Clean-Text {
+            param([string]$Text)
+            if ($null -eq $Text) { return "" }
+            return ($Text -replace "`e\[[0-9;]*m", "" -replace "`e\[[0-9;]*[A-Za-z]", "")
+          }
+          function Find-Addr {
+            param([string]$Text)
+            $clean = Clean-Text $Text
+            if ($clean -match "([a-z0-9\-]+\.run\.pinggy-free\.link:\d+)") { return $matches[1] }
+            if ($clean -match "([a-z0-9\-]+\.(?:a\.)?pinggy(?:-free)?\.link:\d+)") { return $matches[1] }
+            return $null
+          }
+          Update-Status "Master Tech RDP starting (Pinggy CLI TCP)...`nUsername: rdpuser`nPassword: Rdp@12345!"
           for ($i = 1; $i -le 100; $i++) {
-            Write-Host "Pinggy try $i ..."
-            Remove-Item pinggy.log, pinggy.err.log -ErrorAction SilentlyContinue
-            $knownHosts = "$env:TEMP\pinggy_known_hosts"
-            $sshArgs = @("-p", "443", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=$knownHosts", "-o", "ServerAliveInterval=30", "-o", "ExitOnForwardFailure=yes", "-tt", "-R0:localhost:3389", "tcp@free.pinggy.io")
-            $proc = Start-Process -FilePath $sshExe -ArgumentList $sshArgs -RedirectStandardOutput pinggy.log -RedirectStandardError pinggy.err.log -PassThru -NoNewWindow
-            $addr = $null
-            for ($w = 0; $w -lt 60; $w++) {
-              Start-Sleep -Seconds 1
-              try { $proc.Refresh() } catch {}
-              if ($proc.HasExited) { break }
-              $combined = ""
-              if (Test-Path pinggy.log) { $combined += Get-Content pinggy.log -Raw -ErrorAction SilentlyContinue }
-              if (Test-Path pinggy.err.log) { $combined += Get-Content pinggy.err.log -Raw -ErrorAction SilentlyContinue }
-              $clean = $combined -replace "`e\[[0-9;]*m", ""
-              if ($clean -match "([a-z0-9\-]+\.(?:a\.)?pinggy\.(?:link|io):\d+)") { $addr = $matches[1]; break }
+            Write-Host "Pinggy CLI try $i ..."
+            $out = ""
+            try { $out = (& .\pinggy.exe --type tcp -l 3389 --b -v 2>&1 | Out-String) } catch { $out = $_.Exception.Message }
+            Write-Host $out
+            $addr = Find-Addr $out
+            if (-not $addr) {
+              try {
+                $psOut0 = (& .\pinggy.exe ps 2>&1 | Out-String)
+                $addr = Find-Addr $psOut0
+                if ($addr) { Write-Host "Addr from ps: $addr" }
+              } catch {}
             }
-            try { $proc.Refresh() } catch {}
-            if ($proc.HasExited) {
-              $errText = ""
-              if (Test-Path pinggy.err.log) { $errText += Get-Content pinggy.err.log -Raw -ErrorAction SilentlyContinue }
-              if (Test-Path pinggy.log) { $errText += Get-Content pinggy.log -Raw -ErrorAction SilentlyContinue }
-              Write-Host "Pinggy failed try $i : $errText"
+            if (-not $addr) {
+              Write-Host "Pinggy try $i no address in output."
               if ($i -eq 1 -or ($i % 10 -eq 0)) {
-                Update-Status "Master Tech RDP trying Pinggy (try $i)...`nLast error: $errText`nUsername: rdpuser`nPassword: Rdp@12345!"
+                $tail = $out
+                if ($tail.Length -gt 1500) { $tail = $tail.Substring($tail.Length - 1500) }
+                Update-Status "Master Tech RDP trying Pinggy CLI (try $i)...`nOutput: $tail`nUsername: rdpuser`nPassword: Rdp@12345!"
               }
               Start-Sleep -Seconds 10
               continue
             }
-            if ($addr) {
-              Write-Host "LISTENING:$addr"
-              Update-Status "MASTER TECH RDP READY`n`nAddress: $addr`nUsername: rdpuser`nPassword: Rdp@12345!"
-              while ($true) {
-                Start-Sleep -Seconds 30
-                try { $proc.Refresh() } catch {}
-                if ($proc.HasExited) { break }
-              }
-              Update-Status "Master Tech RDP disconnected, retrying..."
-            } else {
-              $logText = ""
-              if (Test-Path pinggy.log) { $logText += Get-Content pinggy.log -Raw -ErrorAction SilentlyContinue }
-              if (Test-Path pinggy.err.log) { $logText += Get-Content pinggy.err.log -Raw -ErrorAction SilentlyContinue }
-              Write-Host "Pinggy running but no address yet. Log: $logText"
-              Update-Status "Master Tech RDP Pinggy connected but no address line yet (try $i)...`nLog: $logText`nUsername: rdpuser`nPassword: Rdp@12345!"
-              # keep waiting a bit more in case address appears late
+            Write-Host "LISTENING:$addr"
+            Update-Status "MASTER TECH RDP READY`n`nAddress: $addr`nUsername: rdpuser`nPassword: Rdp@12345!"
+            $alive = $true
+            while ($alive) {
               Start-Sleep -Seconds 30
-              try { $proc.Refresh() } catch {}
-              if (-not $proc.HasExited) {
-                $combined2 = ""
-                if (Test-Path pinggy.log) { $combined2 += Get-Content pinggy.log -Raw -ErrorAction SilentlyContinue }
-                if (Test-Path pinggy.err.log) { $combined2 += Get-Content pinggy.err.log -Raw -ErrorAction SilentlyContinue }
-                $clean2 = $combined2 -replace "`e\[[0-9;]*m", ""
-                if ($clean2 -match "([a-z0-9\-]+\.(?:a\.)?pinggy\.(?:link|io):\d+)") {
-                  $addr2 = $matches[1]
-                  Write-Host "LISTENING:$addr2"
-                  Update-Status "MASTER TECH RDP READY`n`nAddress: $addr2`nUsername: rdpuser`nPassword: Rdp@12345!"
-                  while ($true) {
-                    Start-Sleep -Seconds 30
-                    try { $proc.Refresh() } catch {}
-                    if ($proc.HasExited) { break }
-                  }
-                  Update-Status "Master Tech RDP disconnected, retrying..."
-                } else {
-                  try { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue } catch {}
+              try {
+                $psOut = (& .\pinggy.exe ps 2>&1 | Out-String)
+                $psAddr = Find-Addr $psOut
+                if ($psAddr -and $psAddr -ne $addr) {
+                  Write-Host "Address changed: $addr -> $psAddr"
+                  $addr = $psAddr
+                  Update-Status "MASTER TECH RDP READY`n`nAddress: $addr`nUsername: rdpuser`nPassword: Rdp@12345!"
                 }
-              }
-              Start-Sleep -Seconds 5
+                if (-not $psAddr) {
+                  Write-Host "Pinggy tunnel not in ps output, restarting..."
+                  $alive = $false
+                }
+              } catch { Write-Host "ps check failed: $($_.Exception.Message)" }
             }
+            Update-Status "Master Tech RDP disconnected, retrying..."
+            Start-Sleep -Seconds 5
           }
           exit 1
