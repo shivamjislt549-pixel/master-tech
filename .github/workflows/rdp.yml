@@ -35,4 +35,6 @@ jobs:
         run: |
           Write-Host "Connect to the bore.pub:<port> shown below with Remote Desktop:"
           Write-Host "Username: rdpuser  Password: Rdp@12345!"
-          .\bore.exe local 3389 --to bore.pub
+          $boreExe = (Get-ChildItem -Recurse -Filter bore.exe | Select-Object -First 1).FullName
+          Write-Host "BoreExe: $boreExe"
+          & $boreExe local 3389 --to bore.pub
