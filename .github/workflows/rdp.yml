@@ -1,0 +1,38 @@
+name: Master Tech - Windows RDP (Bore) - 16GB RAM
+
+on:
+  workflow_dispatch:
+
+jobs:
+  rdp:
+    # windows-latest = 16 GB RAM, 4 vCPU (GitHub-hosted Windows runner)
+    runs-on: windows-latest
+    timeout-minutes: 360
+
+    steps:
+      - name: Enable RDP and create user
+        shell: powershell
+        run: |
+          net user rdpuser "Rdp@12345!" /add
+          net localgroup administrators rdpuser /add
+          Set-ItemProperty -Path "HKLM:\System\CurrentControlSet\Control\Terminal Server" -Name fDenyTSConnections -Value 0
+          Set-ItemProperty -Path "HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp" -Name UserAuthentication -Value 0
+          Enable-NetFirewallRule -DisplayGroup "Remote Desktop"
+          Set-Service TermService -StartupType Automatic
+          Start-Service TermService
+          Write-Host "Username: rdpuser"
+          Write-Host "Password: Rdp@12345!"
+
+      - name: Download Bore
+        shell: powershell
+        run: |
+          Invoke-WebRequest -Uri "https://github.com/ekzhang/bore/releases/download/v0.6.0/bore-v0.6.0-x86_64-pc-windows-msvc.zip" -OutFile bore.zip
+          Expand-Archive bore.zip -Force
+          Get-ChildItem
+
+      - name: Start Bore tunnel (RDP port 3389)
+        shell: powershell
+        run: |
+          Write-Host "Connect to the bore.pub:<port> shown below with Remote Desktop:"
+          Write-Host "Username: rdpuser  Password: Rdp@12345!"
+          .\bore.exe local 3389 --to bore.pub
