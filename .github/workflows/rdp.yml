@@ -48,12 +48,13 @@ jobs:
               Write-Host "Status file updated."
             } catch { Write-Host "Status update failed: $($_.Exception.Message)" }
           }
+          $env:TERM = "xterm-256color"
           Update-Status "Master Tech RDP starting (Pinggy TCP)...`nUsername: rdpuser`nPassword: Rdp@12345!"
           for ($i = 1; $i -le 100; $i++) {
             Write-Host "Pinggy try $i ..."
             Remove-Item pinggy.log, pinggy.err.log -ErrorAction SilentlyContinue
             $knownHosts = "$env:TEMP\pinggy_known_hosts"
-            $sshArgs = @("-p", "443", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=$knownHosts", "-o", "ServerAliveInterval=30", "-o", "ExitOnForwardFailure=yes", "-T", "-R0:localhost:3389", "tcp@free.pinggy.io")
+            $sshArgs = @("-p", "443", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=$knownHosts", "-o", "ServerAliveInterval=30", "-o", "ExitOnForwardFailure=yes", "-tt", "-R0:localhost:3389", "tcp@free.pinggy.io")
             $proc = Start-Process -FilePath $sshExe -ArgumentList $sshArgs -RedirectStandardOutput pinggy.log -RedirectStandardError pinggy.err.log -PassThru -NoNewWindow
             $addr = $null
             for ($w = 0; $w -lt 60; $w++) {
