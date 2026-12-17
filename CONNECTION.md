@@ -1,3 +1,2 @@
-Master Tech RDP - 16GB wala naya run jald shuru hoga.
+Master Tech RDP starting (Pinggy CLI TCP)...
 Username: rdpuser
-Password: RDP_PASSWORD secret me hai (public file me nahi).
