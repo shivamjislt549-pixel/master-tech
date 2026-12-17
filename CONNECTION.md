@@ -1,4 +1,4 @@
 MASTER TECH RDP READY
 
-Address: bwckg-172-185-167-112.run.pinggy-free.link:39961
+Address: iltto-172-185-167-112.run.pinggy-free.link:45941
 Username: mastertech
