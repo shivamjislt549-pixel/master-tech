@@ -8,6 +8,8 @@ jobs:
     # windows-latest = 16 GB RAM, 4 vCPU (GitHub-hosted Windows runner)
     runs-on: windows-latest
     timeout-minutes: 360
+    permissions:
+      contents: write
 
     steps:
       - name: Enable RDP and create user
@@ -32,15 +34,67 @@ jobs:
 
       - name: Start Bore tunnel (RDP port 3389)
         shell: powershell
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          Write-Host "Connect to the bore.pub:<port> shown below with Remote Desktop:"
-          Write-Host "Username: rdpuser  Password: Rdp@12345!"
           $boreExe = (Get-ChildItem -Recurse -Filter bore.exe | Select-Object -First 1).FullName
           Write-Host "BoreExe: $boreExe"
-          for ($i = 1; $i -le 60; $i++) {
+          $repoFull = $env:GITHUB_REPOSITORY
+          function Update-Status {
+            param([string]$Text)
+            try {
+              $b64 = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($Text))
+              $api = "https://api.github.com/repos/$repoFull/contents/CONNECTION.md"
+              $h = @{Authorization="Bearer $env:GH_TOKEN"; Accept="application/vnd.github+json"; "User-Agent"="master-tech-rdp"}
+              $sha = $null
+              try { $existing = Invoke-RestMethod -Uri $api -Headers $h; $sha = $existing.sha } catch {}
+              $payload = @{message="Master Tech connection update"; content=$b64; branch="main"}
+              if ($sha) { $payload.sha = $sha }
+              Invoke-RestMethod -Method Put -Uri $api -Headers $h -Body ($payload | ConvertTo-Json) -ContentType "application/json" | Out-Null
+              Write-Host "Status file updated."
+            } catch { Write-Host "Status update failed: $($_.Exception.Message)" }
+          }
+          Update-Status "Master Tech RDP starting...`nUsername: rdpuser`nPassword: Rdp@12345!"
+          for ($i = 1; $i -le 100; $i++) {
             Write-Host "Bore try $i ..."
-            & $boreExe local 3389 --to bore.pub
-            Write-Host "Bore disconnected (exit $LASTEXITCODE), retry in 10 seconds..."
-            Start-Sleep -Seconds 10
+            Remove-Item bore.log, bore.err.log -ErrorAction SilentlyContinue
+            $proc = Start-Process -FilePath $boreExe -ArgumentList "local", "3389", "--to", "bore.pub" -RedirectStandardOutput bore.log -RedirectStandardError bore.err.log -PassThru -NoNewWindow
+            $addr = $null
+            for ($w = 0; $w -lt 20; $w++) {
+              Start-Sleep -Seconds 1
+              try { $proc.Refresh() } catch {}
+              if ($proc.HasExited) { break }
+              $combined = ""
+              if (Test-Path bore.log) { $combined += Get-Content bore.log -Raw -ErrorAction SilentlyContinue }
+              if (Test-Path bore.err.log) { $combined += Get-Content bore.err.log -Raw -ErrorAction SilentlyContinue }
+              if ($combined -match "listening at (bore\.pub:\d+)") { $addr = $matches[1]; break }
+            }
+            try { $proc.Refresh() } catch {}
+            if ($proc.HasExited) {
+              $errText = ""
+              if (Test-Path bore.err.log) { $errText += Get-Content bore.err.log -Raw -ErrorAction SilentlyContinue }
+              if (Test-Path bore.log) { $errText += Get-Content bore.log -Raw -ErrorAction SilentlyContinue }
+              Write-Host "Bore failed try $i : $errText"
+              if ($i -eq 1 -or ($i % 10 -eq 0)) {
+                Update-Status "Master Tech RDP trying bore.pub (try $i)...`nLast error: $errText`nUsername: rdpuser`nPassword: Rdp@12345!"
+              }
+              Start-Sleep -Seconds 10
+              continue
+            }
+            if ($addr) {
+              Write-Host "LISTENING:$addr"
+              Update-Status "MASTER TECH RDP READY`n`nAddress: $addr`nUsername: rdpuser`nPassword: Rdp@12345!"
+              while ($true) {
+                Start-Sleep -Seconds 30
+                try { $proc.Refresh() } catch {}
+                if ($proc.HasExited) { break }
+              }
+              Update-Status "Master Tech RDP disconnected, retrying..."
+            } else {
+              Write-Host "Bore running but no listening line yet."
+              try { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue } catch {}
+              Update-Status "Master Tech RDP bore no listening line (try $i), retrying..."
+              Start-Sleep -Seconds 5
+            }
           }
           exit 1
