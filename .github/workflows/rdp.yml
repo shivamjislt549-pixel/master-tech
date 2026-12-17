@@ -1,4 +1,4 @@
-name: Master Tech - Windows RDP (Bore) - 16GB RAM
+name: Master Tech - Windows RDP (Pinggy TCP) - 16GB RAM
 
 on:
   workflow_dispatch:
@@ -25,20 +25,14 @@ jobs:
           Write-Host "Username: rdpuser"
           Write-Host "Password: Rdp@12345!"
 
-      - name: Download Bore
-        shell: powershell
-        run: |
-          Invoke-WebRequest -Uri "https://github.com/ekzhang/bore/releases/download/v0.6.0/bore-v0.6.0-x86_64-pc-windows-msvc.zip" -OutFile bore.zip
-          Expand-Archive bore.zip -Force
-          Get-ChildItem
-
-      - name: Start Bore tunnel (RDP port 3389)
+      - name: Start Pinggy TCP tunnel (RDP port 3389)
         shell: powershell
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $boreExe = (Get-ChildItem -Recurse -Filter bore.exe | Select-Object -First 1).FullName
-          Write-Host "BoreExe: $boreExe"
+          $sshCmd = Get-Command ssh -ErrorAction SilentlyContinue
+          if ($sshCmd) { $sshExe = $sshCmd.Source } else { $sshExe = "$env:SystemRoot\System32\OpenSSH\ssh.exe" }
+          Write-Host "SSH: $sshExe"
           $repoFull = $env:GITHUB_REPOSITORY
           function Update-Status {
             param([string]$Text)
@@ -54,29 +48,32 @@ jobs:
               Write-Host "Status file updated."
             } catch { Write-Host "Status update failed: $($_.Exception.Message)" }
           }
-          Update-Status "Master Tech RDP starting...`nUsername: rdpuser`nPassword: Rdp@12345!"
+          Update-Status "Master Tech RDP starting (Pinggy TCP)...`nUsername: rdpuser`nPassword: Rdp@12345!"
           for ($i = 1; $i -le 100; $i++) {
-            Write-Host "Bore try $i ..."
-            Remove-Item bore.log, bore.err.log -ErrorAction SilentlyContinue
-            $proc = Start-Process -FilePath $boreExe -ArgumentList "local", "3389", "--to", "bore.pub" -RedirectStandardOutput bore.log -RedirectStandardError bore.err.log -PassThru -NoNewWindow
+            Write-Host "Pinggy try $i ..."
+            Remove-Item pinggy.log, pinggy.err.log -ErrorAction SilentlyContinue
+            $knownHosts = "$env:TEMP\pinggy_known_hosts"
+            $sshArgs = @("-p", "443", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=$knownHosts", "-o", "ServerAliveInterval=30", "-o", "ExitOnForwardFailure=yes", "-T", "-R0:localhost:3389", "tcp@free.pinggy.io")
+            $proc = Start-Process -FilePath $sshExe -ArgumentList $sshArgs -RedirectStandardOutput pinggy.log -RedirectStandardError pinggy.err.log -PassThru -NoNewWindow
             $addr = $null
-            for ($w = 0; $w -lt 20; $w++) {
+            for ($w = 0; $w -lt 60; $w++) {
               Start-Sleep -Seconds 1
               try { $proc.Refresh() } catch {}
               if ($proc.HasExited) { break }
               $combined = ""
-              if (Test-Path bore.log) { $combined += Get-Content bore.log -Raw -ErrorAction SilentlyContinue }
-              if (Test-Path bore.err.log) { $combined += Get-Content bore.err.log -Raw -ErrorAction SilentlyContinue }
-              if ($combined -match "listening at (bore\.pub:\d+)") { $addr = $matches[1]; break }
+              if (Test-Path pinggy.log) { $combined += Get-Content pinggy.log -Raw -ErrorAction SilentlyContinue }
+              if (Test-Path pinggy.err.log) { $combined += Get-Content pinggy.err.log -Raw -ErrorAction SilentlyContinue }
+              $clean = $combined -replace "`e\[[0-9;]*m", ""
+              if ($clean -match "([a-z0-9\-]+\.(?:a\.)?pinggy\.(?:link|io):\d+)") { $addr = $matches[1]; break }
             }
             try { $proc.Refresh() } catch {}
             if ($proc.HasExited) {
               $errText = ""
-              if (Test-Path bore.err.log) { $errText += Get-Content bore.err.log -Raw -ErrorAction SilentlyContinue }
-              if (Test-Path bore.log) { $errText += Get-Content bore.log -Raw -ErrorAction SilentlyContinue }
-              Write-Host "Bore failed try $i : $errText"
+              if (Test-Path pinggy.err.log) { $errText += Get-Content pinggy.err.log -Raw -ErrorAction SilentlyContinue }
+              if (Test-Path pinggy.log) { $errText += Get-Content pinggy.log -Raw -ErrorAction SilentlyContinue }
+              Write-Host "Pinggy failed try $i : $errText"
               if ($i -eq 1 -or ($i % 10 -eq 0)) {
-                Update-Status "Master Tech RDP trying bore.pub (try $i)...`nLast error: $errText`nUsername: rdpuser`nPassword: Rdp@12345!"
+                Update-Status "Master Tech RDP trying Pinggy (try $i)...`nLast error: $errText`nUsername: rdpuser`nPassword: Rdp@12345!"
               }
               Start-Sleep -Seconds 10
               continue
@@ -91,9 +88,33 @@ jobs:
               }
               Update-Status "Master Tech RDP disconnected, retrying..."
             } else {
-              Write-Host "Bore running but no listening line yet."
-              try { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue } catch {}
-              Update-Status "Master Tech RDP bore no listening line (try $i), retrying..."
+              $logText = ""
+              if (Test-Path pinggy.log) { $logText += Get-Content pinggy.log -Raw -ErrorAction SilentlyContinue }
+              if (Test-Path pinggy.err.log) { $logText += Get-Content pinggy.err.log -Raw -ErrorAction SilentlyContinue }
+              Write-Host "Pinggy running but no address yet. Log: $logText"
+              Update-Status "Master Tech RDP Pinggy connected but no address line yet (try $i)...`nLog: $logText`nUsername: rdpuser`nPassword: Rdp@12345!"
+              # keep waiting a bit more in case address appears late
+              Start-Sleep -Seconds 30
+              try { $proc.Refresh() } catch {}
+              if (-not $proc.HasExited) {
+                $combined2 = ""
+                if (Test-Path pinggy.log) { $combined2 += Get-Content pinggy.log -Raw -ErrorAction SilentlyContinue }
+                if (Test-Path pinggy.err.log) { $combined2 += Get-Content pinggy.err.log -Raw -ErrorAction SilentlyContinue }
+                $clean2 = $combined2 -replace "`e\[[0-9;]*m", ""
+                if ($clean2 -match "([a-z0-9\-]+\.(?:a\.)?pinggy\.(?:link|io):\d+)") {
+                  $addr2 = $matches[1]
+                  Write-Host "LISTENING:$addr2"
+                  Update-Status "MASTER TECH RDP READY`n`nAddress: $addr2`nUsername: rdpuser`nPassword: Rdp@12345!"
+                  while ($true) {
+                    Start-Sleep -Seconds 30
+                    try { $proc.Refresh() } catch {}
+                    if ($proc.HasExited) { break }
+                  }
+                  Update-Status "Master Tech RDP disconnected, retrying..."
+                } else {
+                  try { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue } catch {}
+                }
+              }
               Start-Sleep -Seconds 5
             }
           }
