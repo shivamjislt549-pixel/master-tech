@@ -1,4 +1,2 @@
-MASTER TECH RDP READY
-
-Address: gekof-4-236-89-24.run.pinggy-free.link:41351
+Master Tech RDP naya run start ho raha hai (bore pehle try hoga)...
 Username: mastertech
