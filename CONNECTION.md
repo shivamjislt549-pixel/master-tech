@@ -1,2 +1,7 @@
-Master Tech RDP bore.pub try kar raha hai...
+Master Tech RDP bore.pub try 1 ...
+Last error: Error: could not connect to bore.pub:7835
+
+Caused by:
+    timed out
+
 Username: mastertech
