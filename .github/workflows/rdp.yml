@@ -1,4 +1,4 @@
-name: Master Tech - Windows RDP (Pinggy TCP) - 16GB RAM
+name: Master Tech - Windows RDP (Bore) - 16GB RAM
 
 on:
   workflow_dispatch:
@@ -27,13 +27,15 @@ jobs:
           Start-Service TermService
           Write-Host "Username: mastertech (password from RDP_PASSWORD secret)"
 
-      - name: Download Pinggy CLI
+      - name: Download Bore and Pinggy CLI
         shell: powershell
         run: |
+          Invoke-WebRequest -Uri "https://github.com/ekzhang/bore/releases/download/v0.6.0/bore-v0.6.0-x86_64-pc-windows-msvc.zip" -OutFile bore.zip -UseBasicParsing
+          Expand-Archive bore.zip -Force
           Invoke-WebRequest -Uri "https://github.com/Pinggy-io/cli-js/releases/download/v0.7.1/pinggy-win-x64.exe" -OutFile pinggy.exe -UseBasicParsing
           & .\pinggy.exe --version
 
-      - name: Start Pinggy TCP tunnel (RDP port 3389)
+      - name: Start Bore tunnel, fallback Pinggy (RDP port 3389)
         shell: powershell
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -65,7 +67,56 @@ jobs:
             if ($clean -match "([a-z0-9\-]+\.(?:a\.)?pinggy(?:-free)?\.link:\d+)") { return $matches[1] }
             return $null
           }
-          Update-Status "Master Tech RDP starting (Pinggy CLI TCP)...`nUsername: mastertech"
+          function Get-LogText {
+            param([string[]]$Files)
+            $t = ""
+            foreach ($f in $Files) { if (Test-Path $f) { $t += Get-Content $f -Raw -ErrorAction SilentlyContinue } }
+            return $t
+          }
+          Write-Host "=== BORE PHASE (bore.pub) ==="
+          Update-Status "Master Tech RDP bore.pub try kar raha hai...`nUsername: mastertech"
+          $boreExe = (Get-ChildItem -Recurse -Filter bore.exe | Select-Object -First 1).FullName
+          Write-Host "BoreExe: $boreExe"
+          $boreAddr = $null; $boreProc = $null
+          for ($bi = 1; $bi -le 10; $bi++) {
+            Write-Host "Bore try $bi ..."
+            Remove-Item bore.log, bore.err.log -ErrorAction SilentlyContinue
+            $boreProc = Start-Process -FilePath $boreExe -ArgumentList "local", "3389", "--to", "bore.pub" -RedirectStandardOutput bore.log -RedirectStandardError bore.err.log -PassThru -NoNewWindow
+            for ($w = 0; $w -lt 20; $w++) {
+              Start-Sleep -Seconds 1
+              try { $boreProc.Refresh() } catch {}
+              if ($boreProc.HasExited) { break }
+              $combined = Get-LogText @("bore.log", "bore.err.log")
+              if ($combined -match "listening at (bore\.pub:\d+)") { $boreAddr = $matches[1]; break }
+            }
+            try { $boreProc.Refresh() } catch {}
+            if ($boreAddr) { break }
+            if ($boreProc.HasExited) {
+              $errText = Get-LogText @("bore.err.log", "bore.log")
+              Write-Host "Bore failed try $bi : $errText"
+              if ($bi -eq 1 -or ($bi % 5 -eq 0)) {
+                Update-Status "Master Tech RDP bore.pub try $bi ...`nLast error: $errText`nUsername: mastertech"
+              }
+              Start-Sleep -Seconds 5
+              continue
+            }
+            Write-Host "Bore running but no listening line yet try $bi"
+            try { Stop-Process -Id $boreProc.Id -Force -ErrorAction SilentlyContinue } catch {}
+            Start-Sleep -Seconds 5
+          }
+          if ($boreAddr) {
+            Write-Host "BORE_LISTENING:$boreAddr"
+            Update-Status "MASTER TECH RDP READY (BORE)`n`nAddress: $boreAddr`nUsername: mastertech"
+            while ($true) {
+              Start-Sleep -Seconds 30
+              try { $boreProc.Refresh() } catch {}
+              if ($boreProc.HasExited) { break }
+            }
+            Update-Status "Master Tech RDP bore disconnect, Pinggy fallback start..."
+          } else {
+            Update-Status "bore.pub server down hai, Pinggy fallback start...`nUsername: mastertech"
+          }
+          Write-Host "=== PINGGY FALLBACK PHASE ==="
           for ($i = 1; $i -le 100; $i++) {
             Write-Host "Pinggy CLI try $i ..."
             $out = ""
