@@ -1,5 +1,3 @@
-MASTER TECH RDP READY
-
-Address: jwvlf-52-173-219-192.run.pinggy-free.link:41329
+Master Tech RDP - 16GB wala naya run jald shuru hoga.
 Username: rdpuser
-Password: Rdp@12345!
+Password: RDP_PASSWORD secret me hai (public file me nahi).
